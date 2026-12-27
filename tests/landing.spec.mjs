@@ -265,6 +265,50 @@ test.describe('formulário de contato', () => {
     await expect(status(page)).toHaveClass(/status-success/);
   });
 
+  test('e-mail: mesmas regras da API (só A-Z, números e . _ + - antes do @, até 64)', async ({ page }) => {
+    let calls = 0;
+    await page.route(API, (route) => { calls += 1; return route.abort(); });
+    await page.goto('/');
+    await label(page, 'Nome').fill('Maria Souza');
+    await label(page, 'Mensagem').fill('Quero saber como funciona o plano online.');
+    const email = label(page, 'E-mail');
+    const error = page.locator('#cf-contact-error');
+
+    // A mesma lista dos testes da API (ContactFormServiceTest.emailBoundsAndFormat, nutri-app-api #72 535fc96).
+    const bad = [
+      "a'b@x.com", 'a%b@x.com', 'maria', 'maria@', 'maria@example', 'maria @example.com', 'maria@exa mple.com',
+      'maria@example.com\nBcc: x@y.com', '<maria@example.com>', 'maria..s@example.com', '.maria@example.com',
+      'maria.@example.com', 'maria@-example.com', 'maria@example.c', '"maria"@example.com', "o'brien@example.com",
+      'a{b}@example.com', 'a|b@example.com', 'a~b@example.com', 'a%b@example.com', 'a!b@example.com', 'a=b@example.com',
+      '{{contact.EMAIL}}@example.com', 'joão@example.com', `${'a'.repeat(65)}@example.com`,
+    ];
+    for (const value of bad) {
+      await email.fill(value);
+      await submit(page).click();
+      await expect(email, value).toHaveAttribute('aria-invalid', 'true');
+      await expect(error, value).toHaveText('Confira o e-mail: o formato não parece certo.');
+    }
+    expect(calls).toBe(0);
+  });
+
+  test('e-mail: os formatos que a API aceita passam e vão sem espaços nas pontas', async ({ page }) => {
+    await useMockApi(page, 'ok');
+    await page.goto('/');
+    const local64 = 'a'.repeat(64);
+    const domain55 = `${'b'.repeat(40)}.example.com.br`; // 64 + 1 + 55 = 120, o máximo
+    const good = [
+      ['  maria.souza+site@sub.example.com.br  ', 'maria.souza+site@sub.example.com.br'],
+      ['Joao_Silva-1@exemplo.com.br', 'Joao_Silva-1@exemplo.com.br'],
+      [`${local64}@${domain55}`, `${local64}@${domain55}`],
+    ];
+    for (const [typed, sent] of good) {
+      await fillValidForm(page, { email: typed, phone: null });
+      await submit(page).click();
+      await expect(status(page), typed).toHaveClass(/status-success/);
+      expect(mock.requests.at(-1).body.email).toBe(sent);
+    }
+  });
+
   test('campo-isca fica fora da tela e fora da ordem do Tab', async ({ page }) => {
     await page.goto('/');
     const hp = page.locator('#cf-website');

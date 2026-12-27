@@ -29,8 +29,9 @@
     messageLong: 'A mensagem pode ter até 2000 caracteres.'
   };
 
-  // Mesmo padrão da API: só letras sem acento, números e alguns símbolos antes do @; o domínio precisa de ponto.
-  var EMAIL_RE = /^[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,61}[A-Za-z0-9]$/;
+  // Mesmo padrão da API (ContactFormService.EMAIL, nutri-app-api #72): antes do @, até 64 caracteres, só letras
+  // sem acento, números e . _ + - (o ponto só entre trechos); o domínio precisa de ponto e terminação.
+  var EMAIL_RE = /^(?=[^@]{1,64}@)[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*@(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,61}[A-Za-z0-9]$/;
   var BIDI_RE = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g;
   var EDGE_SPACE_RE = /^[\u0000-\u0020]+|[\u0000-\u0020]+$/g; // como o String.trim() do Java
 
