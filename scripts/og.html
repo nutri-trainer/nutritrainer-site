@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>og.png</title>
+  <style>
+    @font-face {
+      font-family: "Outfit";
+      src: url("../assets/fonts/outfit-latin-wght.woff2") format("woff2");
+      font-weight: 100 900;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      width: 1200px;
+      height: 630px;
+      overflow: hidden;
+      font-family: "Outfit", sans-serif;
+      color: #1a1f26;
+      background: #f5f0eb;
+    }
+    .wrap {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      height: 100%;
+      padding: 64px 72px 56px;
+    }
+    .logo { width: 340px; height: auto; display: block; }
+    h1 {
+      margin: 0;
+      max-width: 860px;
+      font-size: 76px;
+      font-weight: 800;
+      line-height: 1.02;
+      letter-spacing: -0.02em;
+    }
+    .mark {
+      background-image: linear-gradient(#e63946, #e63946);
+      background-repeat: no-repeat;
+      background-size: 100% 0.13em;
+      background-position: 0 92%;
+    }
+    .bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      font-size: 28px;
+      color: #3a4149;
+    }
+    .url { font-weight: 700; color: #b02531; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <img class="logo" src="../assets/logo-400.webp" alt="">
+    <h1>Nutricionista online com dieta e treino <span class="mark">personalizados</span></h1>
+    <div class="bottom">
+      <span>Dieta e treino no app · Suporte pelo WhatsApp</span>
+      <span class="url">nutritrainer.com.br</span>
+    </div>
+  </div>
+</body>
+</html>

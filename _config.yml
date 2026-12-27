@@ -1,0 +1,12 @@
+# O GitHub Pages publica a raiz deste repositório. Os arquivos do site não têm "front matter",
+# então são copiados como estão. A lista abaixo só tira do site o que é de desenvolvimento.
+exclude:
+  - README.md
+  - package.json
+  - package-lock.json
+  - playwright.config.mjs
+  - scripts
+  - tests
+  - node_modules
+  - test-results
+  - playwright-report
