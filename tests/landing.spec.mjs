@@ -5,6 +5,7 @@ import { startMockApi, MESSAGES } from './mock-api.mjs';
 const API = 'https://api.nutritrainer.com.br/api/public/contact';
 const WHATSAPP = 'https://wa.me/5541996764530';
 const SMART = 'https://smart.nutritrainer.com.br/';
+const CONFIG_FILE = new URL('../assets/config.js', import.meta.url);
 
 let mock;
 
@@ -21,27 +22,42 @@ test.beforeEach(async ({ context }) => {
   await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => route.abort('blockedbyclient'));
 });
 
-/** Manda as chamadas da API real para a API simulada local, no modo pedido. */
+/** Manda as chamadas da API real para a API simulada local, no modo pedido. Guarda os cabeçalhos enviados. */
 async function useMockApi(page, mode) {
+  const sent = [];
   await page.route(API, async (route) => {
+    sent.push(await route.request().allHeaders());
     const response = await route.fetch({ url: `${mock.url}/api/public/contact?mode=${mode}` });
     await route.fulfill({ response });
   });
+  return sent;
 }
 
+/** Serve o assets/config.js do repositório com PLANO_ONLINE trocado (testa a mesma constante que se edita). */
+async function usePlanoOnline(page, on) {
+  const original = await readFile(CONFIG_FILE, 'utf8');
+  expect(original).toMatch(/^var PLANO_ONLINE = (true|false);$/m);
+  const body = original.replace(/^var PLANO_ONLINE = (true|false);$/m, `var PLANO_ONLINE = ${on};`);
+  await page.route('**/assets/config.js', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body }));
+}
+
+const label = (page, text) => page.getByLabel(text, { exact: true });
+
 async function fillValidForm(page, { email = 'maria@example.com', phone = '(41) 99999-0000' } = {}) {
-  await page.getByLabel('Nome', { exact: true }).fill('Maria Souza');
-  if (email !== null) await page.getByLabel('E-mail', { exact: true }).fill(email);
-  if (phone !== null) await page.getByLabel('Celular com DDD', { exact: true }).fill(phone);
-  await page.getByLabel('Mensagem', { exact: true }).fill('Quero saber como funciona o plano online.');
+  await label(page, 'Nome').fill('Maria Souza');
+  if (email !== null) await label(page, 'E-mail').fill(email);
+  if (phone !== null) await label(page, 'Celular com DDD').fill(phone);
+  await label(page, 'Mensagem').fill('Quero saber como funciona o plano online.');
 }
 
 const status = (page) => page.locator('#cf-status');
 const submit = (page) => page.getByRole('button', { name: /Enviar mensagem|Enviando/ });
+const whatsappLinkIn = (locator) => locator.getByRole('link', { name: 'WhatsApp', exact: true });
 
 test.describe('formulário de contato', () => {
   test('202: mostra sucesso, limpa o formulário e envia o JSON combinado', async ({ page }) => {
-    await useMockApi(page, 'ok');
+    const sent = await useMockApi(page, 'ok');
     await page.goto('/');
     await expect(submit(page)).toBeEnabled();
     const before = mock.requests.length;
@@ -51,12 +67,12 @@ test.describe('formulário de contato', () => {
 
     await expect(status(page)).toHaveText('Mensagem enviada! Vamos responder pelo contato que você deixou.');
     await expect(status(page)).toHaveClass(/status-success/);
-    await expect(page.getByLabel('Nome', { exact: true })).toHaveValue('');
+    await expect(label(page, 'Nome')).toHaveValue('');
     await expect(submit(page)).toBeEnabled();
 
     expect(mock.requests.length).toBe(before + 1);
     const { body, headers } = mock.requests.at(-1);
-    expect(headers['content-type']).toContain('application/json');
+    expect(headers['content-type']).toBe('application/json');
     expect(Object.keys(body).sort()).toEqual(['elapsedMs', 'email', 'message', 'name', 'phone', 'website']);
     expect(body).toMatchObject({
       name: 'Maria Souza',
@@ -67,6 +83,23 @@ test.describe('formulário de contato', () => {
     });
     expect(Number.isInteger(body.elapsedMs)).toBe(true);
     expect(body.elapsedMs).toBeGreaterThan(0);
+
+    // Só o Content-Type é nosso: o Accept é o padrão do navegador e não vão cookies.
+    expect(sent[0]['content-type']).toBe('application/json');
+    expect(sent[0].accept).toBe('*/*');
+    expect(sent[0]).not.toHaveProperty('cookie');
+  });
+
+  test('elapsedMs conta o tempo desde que o formulário apareceu (a API exige 3 s ou mais)', async ({ page }) => {
+    await useMockApi(page, 'ok');
+    await page.goto('/');
+    await page.waitForTimeout(3200);
+    await fillValidForm(page);
+    await submit(page).click();
+    await expect(status(page)).toHaveClass(/status-success/);
+    const { body } = mock.requests.at(-1);
+    expect(body.elapsedMs).toBeGreaterThanOrEqual(3000);
+    expect(body.elapsedMs).toBeLessThan(60000);
   });
 
   test('202 só com celular: não manda o campo de e-mail', async ({ page }) => {
@@ -78,25 +111,60 @@ test.describe('formulário de contato', () => {
     const { body } = mock.requests.at(-1);
     expect(body).not.toHaveProperty('email');
     expect(body.phone).toBe('5541999990000');
+    expect(body).toHaveProperty('elapsedMs');
   });
 
-  test('400: mostra a primeira mensagem de erro da API', async ({ page }) => {
+  test('400 com fields[]: marca cada campo com aria-invalid e a mensagem da API', async ({ page }) => {
     await useMockApi(page, 'validation');
     await page.goto('/');
     await fillValidForm(page);
     await submit(page).click();
-    await expect(status(page)).toHaveText(MESSAGES.validation);
+
+    await expect(status(page)).toHaveText('Confira os campos marcados.');
     await expect(status(page)).toHaveClass(/status-error/);
-    await expect(page.getByLabel('Nome', { exact: true })).toHaveValue('Maria Souza');
+    const name = label(page, 'Nome');
+    const message = label(page, 'Mensagem');
+    await expect(name).toHaveAttribute('aria-invalid', 'true');
+    await expect(name).toHaveAccessibleDescription(MESSAGES.name);
+    await expect(name).toBeFocused();
+    await expect(message).toHaveAttribute('aria-invalid', 'true');
+    await expect(message).toHaveAccessibleDescription(MESSAGES.messageShort);
+    await expect(label(page, 'E-mail')).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(name).toHaveValue('Maria Souza');
+
+    // Ao mexer no campo (válido aqui), a marcação some.
+    await name.fill('Maria S.');
+    await expect(name).not.toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#cf-name-error')).toBeHidden();
   });
 
-  test('429: mostra a mensagem da API e sugere o WhatsApp', async ({ page }) => {
+  test('400 com fields ["email","phone"]: uma mensagem para os dois campos', async ({ page }) => {
+    await useMockApi(page, 'validation-contact');
+    await page.goto('/');
+    await fillValidForm(page);
+    await submit(page).click();
+    await expect(label(page, 'E-mail')).toHaveAttribute('aria-invalid', 'true');
+    await expect(label(page, 'Celular com DDD')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#cf-contact-error')).toHaveText(MESSAGES.contact);
+    await expect(label(page, 'Nome')).not.toHaveAttribute('aria-invalid', 'true');
+  });
+
+  test('400 sem fields: mostra errors[0]', async ({ page }) => {
+    await useMockApi(page, 'unreadable');
+    await page.goto('/');
+    await fillValidForm(page);
+    await submit(page).click();
+    await expect(status(page)).toHaveText(MESSAGES.unreadable);
+    await expect(status(page)).toHaveClass(/status-error/);
+  });
+
+  test('429: mostra errors[0] e a palavra WhatsApp vira link', async ({ page }) => {
     await useMockApi(page, 'ratelimit');
     await page.goto('/');
     await fillValidForm(page);
     await submit(page).click();
-    await expect(status(page)).toContainText(MESSAGES.ratelimit);
-    await expect(status(page).getByRole('link', { name: 'WhatsApp' })).toHaveAttribute('href', new RegExp(`^${WHATSAPP}`));
+    await expect(status(page)).toHaveText(MESSAGES.rateLimited);
+    await expect(whatsappLinkIn(status(page))).toHaveAttribute('href', new RegExp(`^${WHATSAPP}\\?text=`));
   });
 
   test('503 CONTACT_DISABLED: formulário indisponível, fale pelo WhatsApp', async ({ page }) => {
@@ -105,7 +173,18 @@ test.describe('formulário de contato', () => {
     await fillValidForm(page);
     await submit(page).click();
     await expect(status(page)).toHaveText('Formulário indisponível agora; fale pelo WhatsApp.');
-    await expect(status(page).getByRole('link', { name: 'WhatsApp' })).toHaveAttribute('href', new RegExp(`^${WHATSAPP}`));
+    await expect(whatsappLinkIn(status(page))).toHaveAttribute('href', new RegExp(`^${WHATSAPP}`));
+  });
+
+  test('503 SEND_FAILED: mostra errors[0] (que já aponta para o WhatsApp)', async ({ page }) => {
+    await useMockApi(page, 'send-failed');
+    await page.goto('/');
+    await fillValidForm(page);
+    await submit(page).click();
+    await expect(status(page)).toHaveText(MESSAGES.sendFailed);
+    await expect(whatsappLinkIn(status(page))).toHaveAttribute('href', new RegExp(`^${WHATSAPP}`));
+    await expect(label(page, 'Nome')).toHaveValue('Maria Souza');
+    await expect(submit(page)).toBeEnabled();
   });
 
   test('erro de rede: sugere o WhatsApp', async ({ page }) => {
@@ -114,7 +193,7 @@ test.describe('formulário de contato', () => {
     await fillValidForm(page);
     await submit(page).click();
     await expect(status(page)).toContainText('fale pelo WhatsApp');
-    await expect(status(page).getByRole('link', { name: 'WhatsApp' })).toHaveAttribute('href', new RegExp(`^${WHATSAPP}`));
+    await expect(whatsappLinkIn(status(page))).toHaveAttribute('href', new RegExp(`^${WHATSAPP}`));
     await expect(submit(page)).toBeEnabled();
   });
 
@@ -133,33 +212,57 @@ test.describe('formulário de contato', () => {
     expect(mock.requests.length).toBe(before + 1);
   });
 
-  test('validação no navegador: erros ligados aos campos e nada é enviado', async ({ page }) => {
+  test('validação no navegador: mesmas regras e mensagens da API, e nada é enviado', async ({ page }) => {
     let calls = 0;
     await page.route(API, (route) => { calls += 1; return route.abort(); });
     await page.goto('/');
     await submit(page).click();
 
-    const name = page.getByLabel('Nome', { exact: true });
+    const name = label(page, 'Nome');
     await expect(name).toHaveAttribute('aria-invalid', 'true');
     await expect(name).toBeFocused();
-    await expect(name).toHaveAccessibleDescription('Informe seu nome.');
-    await expect(page.getByLabel('E-mail', { exact: true })).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByLabel('Celular com DDD', { exact: true })).toHaveAttribute('aria-invalid', 'true');
-    await expect(page.getByLabel('E-mail', { exact: true })).toHaveAccessibleDescription(/Informe um e-mail ou um celular/);
-    await expect(page.getByLabel('Mensagem', { exact: true })).toHaveAccessibleDescription(/pelo menos 10 caracteres/);
+    await expect(name).toHaveAccessibleDescription(MESSAGES.name);
+    await expect(label(page, 'E-mail')).toHaveAttribute('aria-invalid', 'true');
+    await expect(label(page, 'Celular com DDD')).toHaveAttribute('aria-invalid', 'true');
+    await expect(label(page, 'E-mail')).toHaveAccessibleDescription(new RegExp(MESSAGES.contact));
+    await expect(label(page, 'Mensagem')).toHaveAccessibleDescription(MESSAGES.messageShort);
 
     // Celular curto e e-mail inválido
-    await page.getByLabel('E-mail', { exact: true }).fill('maria@');
-    await page.getByLabel('Celular com DDD', { exact: true }).fill('4199');
+    await label(page, 'E-mail').fill('maria@');
+    await label(page, 'Celular com DDD').fill('4199');
     await submit(page).click();
-    await expect(page.locator('#cf-contact-error')).toContainText('Confira o e-mail');
-    await expect(page.locator('#cf-contact-error')).toContainText('Confira o celular');
+    await expect(page.locator('#cf-contact-error')).toHaveText(
+      'Confira o e-mail: o formato não parece certo. Confira o celular: use DDD e número (de 10 a 13 dígitos).');
 
     // Corrigindo, a mensagem some
     await name.fill('Maria');
     await expect(name).not.toHaveAttribute('aria-invalid', 'true');
     await expect(page.locator('#cf-name-error')).toBeHidden();
+
+    // Espaços repetidos não contam: " a " vira "a" (curto demais), como na API
+    await name.fill('   a   ');
+    await submit(page).click();
+    await expect(name).toHaveAttribute('aria-invalid', 'true');
     expect(calls).toBe(0);
+  });
+
+  test('e-mail com acento é recusado no navegador, como na API', async ({ page }) => {
+    let calls = 0;
+    await page.route(API, (route) => { calls += 1; return route.abort(); });
+    await page.goto('/');
+    await fillValidForm(page, { email: 'joão@example.com', phone: null });
+    await submit(page).click();
+    await expect(label(page, 'E-mail')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.locator('#cf-contact-error')).toHaveText('Confira o e-mail: o formato não parece certo.');
+    await expect(label(page, 'E-mail')).toBeFocused();
+    expect(calls).toBe(0);
+
+    // Sem acento passa
+    await page.unroute(API);
+    await useMockApi(page, 'ok');
+    await label(page, 'E-mail').fill('joao@example.com');
+    await submit(page).click();
+    await expect(status(page)).toHaveClass(/status-success/);
   });
 
   test('campo-isca fica fora da tela e fora da ordem do Tab', async ({ page }) => {
@@ -176,16 +279,89 @@ test.describe('formulário de contato', () => {
     const page = await context.newPage();
     await page.goto('http://127.0.0.1:4173/');
     await expect(page.locator('#contact-fields')).toHaveAttribute('disabled', '');
-    await expect(page.getByLabel('Mensagem', { exact: true })).toBeDisabled();
+    await expect(label(page, 'Mensagem')).toBeDisabled();
     await expect(submit(page)).toBeDisabled();
     // O motor de texto do Playwright ignora <noscript>; conferimos o elemento direto.
     const notice = page.locator('noscript p');
     await expect(notice).toHaveText('O formulário precisa de JavaScript ativado. Fale com a gente pelo WhatsApp.');
     expect((await notice.boundingBox()).height).toBeGreaterThan(0);
-    await expect(page.getByRole('link', { name: 'Falar no WhatsApp' })).toHaveAttribute('href', new RegExp(`^${WHATSAPP}\\?text=`));
-    await expect(page.getByRole('link', { name: /Conhecer o plano online/ })).toHaveAttribute('href', SMART);
+    await expect(page.getByRole('link', { name: 'Quero meu plano pelo WhatsApp' })).toHaveAttribute('href', new RegExp(`^${WHATSAPP}\\?text=`));
+    await expect(page.getByText('em breve')).toBeVisible();
+    await expect(page.locator(`a[href^="${SMART}"]`)).toHaveCount(0);
     await context.close();
   });
+});
+
+test.describe('plano online (PLANO_ONLINE em assets/config.js)', () => {
+  test('o arquivo publicado está com o plano online desligado', async () => {
+    const config = await readFile(CONFIG_FILE, 'utf8');
+    expect(config).toMatch(/^var PLANO_ONLINE = false;$/m);
+  });
+
+  test('desligado: WhatsApp é o botão principal e o plano online aparece "em breve", sem link', async ({ page }) => {
+    await usePlanoOnline(page, false);
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveAttribute('data-plano-online', 'off');
+
+    const whatsapp = page.getByRole('link', { name: 'Quero meu plano pelo WhatsApp' });
+    await expect(whatsapp).toBeVisible();
+    await expect(whatsapp).toHaveAttribute('href', `${WHATSAPP}?text=Ol%C3%A1!%20Vim%20pelo%20site%20da%20Nutritrainer%20e%20quero%20saber%20sobre%20o%20plano%20online%20de%20dieta%20e%20treino.`);
+    await expect(page.locator('.ctas > *').first()).toHaveClass(/cta-whatsapp/);
+
+    const plano = page.locator('#cta-plano');
+    await expect(plano).toHaveText(/Plano online pelo site\s*em breve/);
+    await expect(plano).not.toHaveAttribute('href', /.*/);
+    await expect(page.getByRole('link', { name: /plano online/i })).toHaveCount(0);
+    await expect(page.locator(`a[href^="${SMART}"]`)).toHaveCount(0);
+
+    // Lojas do app continuam
+    await expect(page.getByRole('link', { name: 'App Store' })).toHaveAttribute('href', 'https://apps.apple.com/br/app/id6737426823');
+    await expect(page.getByRole('link', { name: 'Google Play' })).toHaveAttribute('href', 'https://play.google.com/store/apps/details?id=br.com.nutritrainer.app.v2');
+  });
+
+  test('desligado: o endereço do smart não aparece no HTML, no sitemap, no robots nem na 404', async ({ request }) => {
+    for (const path of ['/', '/sitemap.xml', '/robots.txt', '/pagina-que-nao-existe']) {
+      const text = await (await request.get(path)).text();
+      expect(text, path).not.toContain('smart.nutritrainer');
+    }
+  });
+
+  test('ligado: o botão principal leva ao smart e o "em breve" some', async ({ page }) => {
+    await usePlanoOnline(page, true);
+    await page.goto('/');
+    await expect(page.locator('html')).toHaveAttribute('data-plano-online', 'on');
+
+    const plano = page.getByRole('link', { name: /Conhecer o plano online/ });
+    await expect(plano).toBeVisible();
+    await expect(plano).toHaveAttribute('href', SMART);
+    await expect(plano).not.toHaveAttribute('target', /.*/);
+    await expect(page.getByText('em breve')).toBeHidden();
+
+    const whatsapp = page.getByRole('link', { name: 'Falar no WhatsApp' });
+    await expect(whatsapp).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Quero meu plano pelo WhatsApp' })).toHaveCount(0);
+
+    // O plano vem primeiro na tela e na ordem do Tab.
+    await expect(page.locator('.ctas > *').first()).toHaveAttribute('id', 'cta-plano');
+    const a = await plano.boundingBox();
+    const b = await whatsapp.boundingBox();
+    expect(a.x < b.x || a.y < b.y).toBe(true);
+    await plano.focus();
+    await page.keyboard.press('Tab');
+    await expect(whatsapp).toBeFocused();
+  });
+
+  for (const on of [false, true]) {
+    test(`celular 360x640 (${on ? 'ligado' : 'desligado'}): título e os dois botões aparecem sem rolar`, async ({ page }) => {
+      await usePlanoOnline(page, on);
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.goto('/');
+      for (const locator of [page.getByRole('heading', { level: 1 }), page.locator('.cta-whatsapp'), page.locator('#cta-plano')]) {
+        const box = await locator.boundingBox();
+        expect(box.y + box.height).toBeLessThanOrEqual(640);
+      }
+    });
+  }
 });
 
 test.describe('layout', () => {
@@ -222,8 +398,8 @@ test.describe('layout', () => {
       await page.goto('/');
       for (const locator of [
         page.getByRole('heading', { level: 1 }),
-        page.getByRole('link', { name: /Conhecer o plano online/ }),
-        page.getByRole('link', { name: 'Falar no WhatsApp' }),
+        page.getByRole('link', { name: 'Quero meu plano pelo WhatsApp' }),
+        page.locator('#cta-plano'),
       ]) {
         const box = await locator.boundingBox();
         expect(box.y + box.height).toBeLessThanOrEqual(size.height);
@@ -242,7 +418,7 @@ test.describe('SEO e arquivos do site', () => {
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute('href', 'https://nutritrainer.com.br/');
     const description = await page.locator('meta[name="description"]').getAttribute('content');
     expect(description.length).toBeGreaterThan(100);
-    expect(description.length).toBeLessThanOrEqual(165);
+    expect(description.length).toBeLessThanOrEqual(160);
     await expect(page.locator('h1')).toHaveCount(1);
     await expect(page.locator('meta[property="og:image"]')).toHaveAttribute('content', 'https://nutritrainer.com.br/og.png');
 
@@ -250,12 +426,17 @@ test.describe('SEO e arquivos do site', () => {
     const types = jsonld['@graph'].map((item) => item['@type']);
     expect(types).toEqual(['Organization', 'WebSite']);
     const org = jsonld['@graph'][0];
-    expect(org.sameAs).toHaveLength(2);
-    expect(org.contactPoint[0].url).toBe(WHATSAPP);
+    expect(org.sameAs).toEqual([
+      'https://apps.apple.com/br/app/id6737426823',
+      'https://play.google.com/store/apps/details?id=br.com.nutritrainer.app.v2',
+    ]);
+    expect(org.contactPoint[0]).toMatchObject({ url: WHATSAPP, email: 'contato@nutritrainer.com.br' });
   });
 
-  test('aviso de privacidade aponta para a seção do formulário na política', async ({ page }) => {
+  test('rodapé com o e-mail de contato e a política', async ({ page }) => {
     await page.goto('/');
+    await expect(page.locator('.site-footer').getByRole('link', { name: 'contato@nutritrainer.com.br' }))
+      .toHaveAttribute('href', 'mailto:contato@nutritrainer.com.br');
     await expect(page.locator('.privacy a')).toHaveAttribute('href', 'https://nutri-trainer.github.io/nutri-term/#formulario-de-contato');
   });
 
@@ -275,5 +456,6 @@ test.describe('SEO e arquivos do site', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Página não encontrada');
     await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex');
     await expect(page.getByRole('link', { name: 'Ir para a página inicial' })).toHaveAttribute('href', '/');
+    await expect(page.getByRole('link', { name: 'Falar no WhatsApp' })).toHaveAttribute('href', new RegExp(`^${WHATSAPP}`));
   });
 });
