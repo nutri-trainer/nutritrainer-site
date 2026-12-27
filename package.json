@@ -1,0 +1,14 @@
+{
+  "name": "nutritrainer-site",
+  "private": true,
+  "description": "Página inicial do nutritrainer.com.br (estática). Este arquivo só serve para os testes e scripts locais.",
+  "type": "module",
+  "scripts": {
+    "serve": "node scripts/serve.mjs 4173",
+    "og": "node scripts/build-og.mjs",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0"
+  }
+}
