@@ -308,9 +308,10 @@
     var controller = window.AbortController ? new AbortController() : null;
     var timer = controller ? setTimeout(function () { controller.abort(); }, TIMEOUT_MS) : null;
 
-    // Só o cabeçalho Content-Type (é o único que o CORS da API aceita) e sem cookies.
+    // Só o cabeçalho Content-Type (é o único que o CORS da API aceita) e nunca com cookies.
     fetch(endpoint, {
       method: 'POST',
+      credentials: 'omit',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       signal: controller ? controller.signal : undefined

@@ -58,7 +58,46 @@ npm test             # testes com o Google Chrome instalado (PW_CHANNEL=chromium
 
 Os testes não chamam a API de verdade: as chamadas vão para uma API simulada local (`tests/mock-api.mjs`).
 
-## Publicar (GitHub Pages)
+## Publicar (GitHub Pages + Cloudflare)
 
-Settings → Pages → "Deploy from a branch" → `main` / `/ (root)`. O domínio vem do arquivo `CNAME`.
-Na Cloudflare, o SSL fica em "Full".
+### 1. GitHub Pages
+
+Settings → Pages → "Deploy from a branch" → `main` / `/ (root)`. Em "Custom domain", `nutritrainer.com.br`
+(já está no arquivo `CNAME`). Recomendado: verificar o domínio na organização (Settings da organização → Pages →
+"Verified domains"), para ninguém mais conseguir usar o domínio em outro repositório.
+
+### 2. DNS (zona `nutritrainer.com.br` na Cloudflare)
+
+| Tipo | Nome | Conteúdo |
+| --- | --- | --- |
+| A | `@` | `185.199.108.153` |
+| A | `@` | `185.199.109.153` |
+| A | `@` | `185.199.110.153` |
+| A | `@` | `185.199.111.153` |
+| AAAA | `@` | `2606:50c0:8000::153` |
+| AAAA | `@` | `2606:50c0:8001::153` |
+| AAAA | `@` | `2606:50c0:8002::153` |
+| AAAA | `@` | `2606:50c0:8003::153` |
+| CNAME | `www` | `nutri-trainer.github.io` |
+
+- Apague os registros antigos de `@` e `www` que apontam para outro lugar (o erro 525 de hoje vem de um registro com proxy e sem servidor válido atrás).
+- **Não mexa** nos registros MX e TXT do Email Routing (é o que encaminha o `contato@nutritrainer.com.br`).
+- Ordem: crie os registros como **"DNS only"** (nuvem cinza). Espere o GitHub mostrar o certificado em Settings → Pages e marque "Enforce HTTPS". Só então ligue o proxy (nuvem laranja), com SSL/TLS em **"Full"** (ele aceita o certificado do GitHub mesmo se uma renovação atrasar).
+- Com o `www` apontado, o GitHub Pages redireciona `www.nutritrainer.com.br` para `nutritrainer.com.br`, que é o endereço canônico.
+
+### 3. O que deixar desligado na Cloudflare
+
+| Recurso | Onde | Por que desligar |
+| --- | --- | --- |
+| Web Analytics / RUM (inclusive a instalação automática) | Analytics & Logs → Web Analytics | Injeta um script de análise (`static.cloudflareinsights.com`). A política de privacidade diz que o site não usa análise, e a CSP da página bloqueia o script (erro no console). |
+| Rocket Loader | Speed → Optimization | Reescreve as tags `<script>` e muda a ordem de carregamento. O `config.js` precisa rodar no `<head>`, antes de a página aparecer, e o script que o Rocket Loader injeta é bloqueado pela CSP: o botão do plano online e o formulário podem quebrar. |
+| Email Address Obfuscation | Scrape Shield | Troca o `contato@nutritrainer.com.br` do HTML por "[email protected]" e depende de um script para mostrar o endereço. Sem JavaScript, e para os buscadores, o e-mail some do rodapé e da página 404. |
+
+"Always Use HTTPS" pode ficar ligado.
+
+### 4. Depois de publicar
+
+- `curl -sI https://nutritrainer.com.br/` responde 200, e `http://` e `www` redirecionam para `https://nutritrainer.com.br/`.
+- O HTML publicado é igual ao do repositório (nada injetado): `diff <(curl -s https://nutritrainer.com.br/) index.html` não mostra diferença.
+- Abrem: `https://nutritrainer.com.br/og.png`, `/robots.txt`, `/sitemap.xml` e uma página que não existe (404).
+- Mande uma mensagem de teste pelo formulário e confira se chegou no Gmail da equipe, fora do spam.

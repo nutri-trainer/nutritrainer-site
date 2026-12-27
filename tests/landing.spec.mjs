@@ -430,7 +430,16 @@ test.describe('SEO e arquivos do site', () => {
       'https://apps.apple.com/br/app/id6737426823',
       'https://play.google.com/store/apps/details?id=br.com.nutritrainer.app.v2',
     ]);
-    expect(org.contactPoint[0]).toMatchObject({ url: WHATSAPP, email: 'contato@nutritrainer.com.br' });
+    // Sem telefone: ninguém atende ligação no número do WhatsApp.
+    expect(org.contactPoint).toEqual([{
+      '@type': 'ContactPoint',
+      contactType: 'customer service',
+      email: 'contato@nutritrainer.com.br',
+      url: WHATSAPP,
+      areaServed: 'BR',
+      availableLanguage: 'Portuguese',
+    }]);
+    expect(JSON.stringify(jsonld)).not.toContain('telephone');
   });
 
   test('rodapé com o e-mail de contato e a política', async ({ page }) => {

@@ -1,5 +1,5 @@
 /*
- * Liga e desliga o link para o plano online (site smart.nutritrainer.com.br).
+ * Liga e desliga o link para o site do plano online.
  * Para trocar: mude só a linha "var PLANO_ONLINE" abaixo e publique.
  *
  *   false  O botão principal é o WhatsApp e o "Plano online pelo site" aparece como "em breve", sem link.
